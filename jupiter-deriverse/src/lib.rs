@@ -500,14 +500,16 @@ impl Amm for Deriverse {
                     }
 
                     if DeriverseAmm::cover_line(amm_px, price, line.price, OrderSide::Ask) {
-                        let (traded_qty, traded_sum, traded_fees) = self
-                            .order_book
-                            .reversed_fill(&line, remaining_sum, fee_rate, OrderSide::Ask)?;
+                        let (traded_qty, traded_sum, traded_fees) = self.order_book.reversed_fill(
+                            &line,
+                            remaining_sum,
+                            fee_rate,
+                            OrderSide::Ask,
+                        )?;
 
                         qty = qty.checked_add_capped(traded_qty)?;
 
                         total_fees = total_fees.checked_add_capped(traded_fees)?;
-
                         remaining_sum = remaining_sum.sub(traded_sum);
 
                         if remaining_sum > 0 && amm_px <= price {
