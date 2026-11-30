@@ -27,16 +27,6 @@ impl DeriverseAmm {
         }
     }
 
-    fn trade_sum<T: Into<i64>, U: Into<i64>>(&self, a: T, b: U) -> Result<CappedI64> {
-        let sum = (a.into() as f64 * b.into() as f64) * self.rdf;
-
-        if sum.is_sign_negative() || sum.is_nan() {
-            return Err("Arithmetic Overflow".into());
-        }
-
-        CappedI64::new_checked(sum as i64)
-    }
-
     pub fn get_amm_qty(&self, price: i64, side: OrderSide) -> Result<CappedI64> {
         CappedI64::new_checked(match side {
             OrderSide::Bid => ((((self.k as f64 * self.df / price as f64).sqrt()) as i64)
@@ -101,14 +91,26 @@ impl DeriverseAmm {
                 }
             }
             OrderSide::Ask => {
-                let new_tokens = self.a_tokens.value - traded_qty;
-                if new_tokens <= 0 {
+                let new_a_tokens = (self.a_tokens.value - traded_qty) as i128;
+                if new_a_tokens <= 0 {
                     0
                 } else {
-                    (self.k / new_tokens as i128)
+                    let mut sum_i128 = self.k / new_a_tokens;
+
+                    if sum_i128 * new_a_tokens != self.k {
+                        sum_i128 += 1;
+                    }
+
+                    let mut sum = sum_i128
                         .checked_sub(self.b_tokens.value as i128)
                         .ok_or(AmmError::Custom("Arithmetic Overflow".to_string()))?
-                        .max(0) as i64
+                        .max(0) as i64;
+
+                    if sum > 0 && (new_a_tokens * (self.b_tokens.value + sum) as i128) < self.k {
+                        sum += 1;
+                    }
+
+                    sum
                 }
             }
         })

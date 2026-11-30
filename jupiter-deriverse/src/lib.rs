@@ -133,16 +133,16 @@ impl ContextAccounts {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstructionBuilderParams {
-    ata_init: bool,
+    pub ata_init: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParamsWrapper {
-    instruction_builder_params: InstructionBuilderParams,
+    pub instruction_builder_params: InstructionBuilderParams,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Deriverse {
+pub struct Deriverse {
     accounts_ctx: ContextAccounts,
     instr_header: Box<InstrAccountHeader>,
     a_token_state: TokenState,
@@ -353,9 +353,9 @@ impl Amm for Deriverse {
                 if line.is_none() {
                     if DeriverseAmm::partial_fill(amm_px, price, OrderSide::Ask) {
                         exhausted = true;
-                        let preliminary_qty = amm.get_amm_qty(price, OrderSide::Ask)?;
-                        traded_mints = amm.get_amm_sum(preliminary_qty, OrderSide::Ask)?;
+                        traded_mints = amm.get_reversed_amm_sum(price)?.min(remaining_sum);
                         traded_qty = amm.get_reversed_amm_qty(traded_mints)?;
+
                         if traded_qty == 0 || traded_mints == 0 {
                             break;
                         }
@@ -391,8 +391,9 @@ impl Amm for Deriverse {
                     if remaining_sum <= line_sum {
                         if DeriverseAmm::last_line(amm_px, line.price, OrderSide::Ask) {
                             if DeriverseAmm::partial_fill(amm_px, price, OrderSide::Ask) {
-                                traded_qty = amm.get_amm_qty(price, OrderSide::Ask)?;
-                                traded_mints = amm.get_amm_sum(traded_qty, OrderSide::Ask)?;
+                                traded_mints = amm.get_reversed_amm_sum(price)?.min(remaining_sum);
+                                traded_qty = amm.get_reversed_amm_qty(traded_mints)?;
+
                                 if traded_qty == 0 || traded_mints == 0 {
                                     break;
                                 }
@@ -414,8 +415,8 @@ impl Amm for Deriverse {
                             line.price,
                             OrderSide::Ask,
                         ) {
-                            traded_qty = amm.get_amm_qty(price, OrderSide::Ask)?;
-                            traded_mints = amm.get_amm_sum(traded_qty, OrderSide::Ask)?;
+                            traded_mints = amm.get_reversed_amm_sum(price)?.min(remaining_sum);
+                            traded_qty = amm.get_reversed_amm_qty(traded_mints)?;
                             if traded_qty == 0 || traded_mints == 0 {
                                 break;
                             }
@@ -426,8 +427,8 @@ impl Amm for Deriverse {
                             amm.a_tokens = amm.a_tokens.checked_sub_capped(traded_qty)?;
                             amm.b_tokens = amm.b_tokens.checked_add_capped(traded_mints)?;
                         } else {
-                            traded_qty = amm.get_amm_qty(line.price, OrderSide::Ask)?;
-                            traded_mints = amm.get_amm_sum(traded_qty, OrderSide::Ask)?;
+                            traded_mints = amm.get_reversed_amm_sum(line.price)?.min(remaining_sum);
+                            traded_qty = amm.get_reversed_amm_qty(traded_mints)?;
                             if traded_qty != 0 && traded_mints != 0 {
                                 remaining_sum = remaining_sum.sub(traded_mints);
                                 qty = qty.checked_add_capped(traded_qty)?;
@@ -499,7 +500,7 @@ impl Amm for Deriverse {
                     }
 
                     if DeriverseAmm::cover_line(amm_px, price, line.price, OrderSide::Ask) {
-                        let (traded_qty, _, traded_fees) = self.order_book.reversed_fill(
+                        let (traded_qty, traded_sum, traded_fees) = self.order_book.reversed_fill(
                             &line,
                             remaining_sum,
                             fee_rate,
@@ -509,8 +510,11 @@ impl Amm for Deriverse {
                         qty = qty.checked_add_capped(traded_qty)?;
 
                         total_fees = total_fees.checked_add_capped(traded_fees)?;
+                        remaining_sum = remaining_sum.sub(traded_sum);
 
-                        remaining_sum = CappedI64::new(0);
+                        if remaining_sum > 0 && amm_px <= price {
+                            remaining_sum = CappedI64::new(0);
+                        }
                     }
 
                     break;
@@ -954,7 +958,7 @@ impl Amm for Deriverse {
     }
 }
 
-fn from_swap(swap: Swap, in_amount: u64) -> SwapData {
+pub fn from_swap(swap: Swap, in_amount: u64) -> SwapData {
     if let Swap::Deriverse { side, instr_id } = swap {
         SwapData {
             tag: SwapInstruction::INSTRUCTION_NUMBER,
