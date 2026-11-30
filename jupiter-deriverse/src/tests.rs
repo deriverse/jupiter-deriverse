@@ -1688,6 +1688,128 @@ pub mod tests {
                 );
             }
         }
+
+        /// Hand-built instruments (no RPC, no Solana runtime) pinning the
+        /// `remaining_sum >= 0` invariant that `reversed_swap` enforces on-chain
+        /// with `bail!(MatchingEngineFailed)`.
+        ///
+        /// Before the AMM sizing was reversed to derive the traded sum directly
+        /// and cap it at `remaining_sum`, the buy path subtracted the
+        /// qty-round-trip cost `get_amm_sum(get_amm_qty(price))`, which exceeds
+        /// the direct cost `get_reversed_amm_sum(price)`. Whenever the input
+        /// landed between the two, `remaining_sum` went negative and the quote
+        /// reported consuming more than it was offered.
+        pub mod remaining_sum_invariant {
+            use drv_models::constants::SWAP_FEE_RATE;
+            use jupiter_amm_interface::FeeMode;
+
+            use super::*;
+
+            /// Reserves must be set BEFORE `update()`, which is what builds
+            /// `Deriverse::amm` from the header; mutating `instr_header`
+            /// afterwards does not reach the AMM.
+            fn build(a_tokens: i64, b_tokens: i64, lines: Lines, ask_orders: Orders) -> Deriverse {
+                let mut accounts_map = AccountMap::with_hasher(ahash::RandomState::new());
+
+                let mut deriverse = Deriverse::from_keyed_account(
+                    &build_key_account(InstructionBuilderParams { ata_init: false }).unwrap(),
+                    &AmmContext {
+                        clock_ref: ClockRef::default(),
+                    },
+                )
+                .unwrap();
+
+                deriverse.init_amm(a_tokens, b_tokens);
+
+                deriverse.instr_header.last_px = (b_tokens as f64 / a_tokens as f64
+                    * deriverse.instr_header.dec_factor as f64)
+                    as i64;
+
+                deriverse
+                    .init_order_book(&mut accounts_map, lines, ask_orders, vec![], 0, 0, 0)
+                    .unwrap();
+
+                for acc in [
+                    deriverse.accounts_ctx.a_token_state_acc,
+                    deriverse.accounts_ctx.a_mint,
+                    deriverse.accounts_ctx.b_mint,
+                ] {
+                    accounts_map.insert(
+                        acc,
+                        Box::new(default_account_with_data(
+                            bytes_of(&TokenState::zeroed()).to_vec(),
+                        )),
+                    );
+                }
+
+                accounts_map.insert(
+                    deriverse.accounts_ctx.b_token_state_acc,
+                    Box::new(default_account_with_data(
+                        bytes_of(&TokenState {
+                            address: TOKEN_B.mint,
+                            ..Zeroable::zeroed()
+                        })
+                        .to_vec(),
+                    )),
+                );
+
+                accounts_map.insert(
+                    deriverse.accounts_ctx.instr_header,
+                    Box::new(default_account_with_object(deriverse.instr_header.as_ref())),
+                );
+
+                let mut fresh = Deriverse::from_keyed_account(
+                    &build_key_account(InstructionBuilderParams { ata_init: false }).unwrap(),
+                    &AmmContext {
+                        clock_ref: ClockRef::default(),
+                    },
+                )
+                .unwrap();
+
+                fresh.update(&accounts_map).unwrap();
+
+                fresh
+            }
+
+            /// 58 TOKEN_A against 6_779_177 TOKEN_B. At the `px >> 3` band this
+            /// pool opens a ~54M-unit window between the price at which
+            /// `partial_fill` admits the AMM branch and the qty-round-trip cost
+            /// the pre-fix code subtracted. The input below sits in that window.
+            const A_TOKENS: i64 = 58_000_000;
+            const B_TOKENS: i64 = 6_779_177_000_000_000;
+            const INPUT_SUM_IN_WINDOW: i64 = 411_226_068_417_498;
+
+            #[test]
+            fn amm_only_buy_never_consumes_more_than_offered() {
+                let deriverse = build(A_TOKENS, B_TOKENS, vec![], vec![]);
+
+                let amount = (INPUT_SUM_IN_WINDOW as f64 * (1.0 + SWAP_FEE_RATE)) as u64;
+
+                let quote = deriverse
+                    .quote(&QuoteParams {
+                        amount,
+                        input_mint: TOKEN_B.mint,
+                        output_mint: TOKEN_A.mint,
+                        swap_mode: SwapMode::ExactIn,
+                        fee_mode: FeeMode::Normal,
+                    })
+                    .unwrap();
+
+                println!(
+                    "amount {amount} in_amount {} out_amount {}",
+                    quote.in_amount, quote.out_amount
+                );
+
+                assert!(
+                    quote.in_amount <= amount,
+                    "ExactIn buy consumed more than offered: in_amount {} > amount {} (over by {})",
+                    quote.in_amount,
+                    amount,
+                    quote.in_amount as i128 - amount as i128
+                );
+                assert!(quote.out_amount > 0, "quote returned no output");
+            }
+        }
     }
 
     #[cfg(feature = "rpc-test")]

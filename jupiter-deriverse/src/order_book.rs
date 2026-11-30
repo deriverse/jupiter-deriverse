@@ -26,6 +26,7 @@ pub struct OrderBook {
     pub ask_lines_count: usize,
     pub bid_line_count: usize,
     pub rdf: f64,
+    pub df: f64,
 }
 
 impl OrderBook {
@@ -68,6 +69,7 @@ impl OrderBook {
             bid_orders,
             ask_orders,
             rdf: 1f64 / instr_header.dec_factor as f64,
+            df: instr_header.dec_factor as f64,
         }
     }
 
@@ -109,18 +111,28 @@ impl OrderBook {
         }
     }
 
-    fn trade_sum<T: Into<i64>, U: Into<i64>>(&self, a: T, b: U) -> Result<CappedI64> {
+    fn trade_sum<T: Into<i64>, U: Into<i64>>(
+        &self,
+        a: T,
+        b: U,
+        side: OrderSide,
+    ) -> Result<CappedI64> {
         let sum = (a.into() as f64 * b.into() as f64) * self.rdf;
 
         if sum.is_sign_negative() || sum.is_nan() {
             return Err("Arithmetic overflow".into());
         }
 
-        CappedI64::new_checked(sum as i64)
+        let sum_i64: i64 = match side {
+            OrderSide::Bid => sum as i64,
+            OrderSide::Ask => sum.ceil() as i64,
+        };
+
+        CappedI64::new_checked(sum_i64)
     }
 
     fn trade_qty<T: Into<i64>>(&self, sum: T, price: i64) -> Result<CappedI64> {
-        let qty = (sum.into() as f64 / self.rdf) / price as f64;
+        let qty = (sum.into() as f64 * self.df) / price as f64;
 
         if qty.is_sign_negative() || qty.is_nan() {
             return Err("Arithmetic overflow".into());
@@ -180,7 +192,7 @@ impl OrderBook {
             } else {
                 (
                     remaining_qty,
-                    self.trade_sum(remaining_qty, px)?.min(order.sum),
+                    self.trade_sum(remaining_qty, px, side)?.min(order.sum),
                 )
             };
 
