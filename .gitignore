@@ -1,0 +1,9 @@
+target/
+**/target/
+
+mollusk_snapshots/
+
+fuzz-reports/
+
+.DS_Store
+*.swp

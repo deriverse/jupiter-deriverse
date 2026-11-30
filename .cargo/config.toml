@@ -1,0 +1,5 @@
+[env]
+RUST_LOG = "off"
+
+[alias]
+fuzz = ["test", "--release", "--test", "quote_fuzz", "--"]
